@@ -230,16 +230,19 @@ try {
 		'reconnection delay': 500 + Math.random() * 1000,
 		'reopen delay': 500 + Math.random() * 1000,
 		'max reconnection attempts': 10,
-        'transports': ['websocket']
+		'transports': ['websocket']
 	});
 
 	window.socket.on('error', function (reason) {
 		if (reason == "handshake error") {
 			window.location = "ban.php";
-		} else {
+		} else if (typeof reason === 'string') {
 			$(function () {
 				var AWSHIT = $("<center><h1>Unable to connect Socket.IO: " + reason + "</h1></center>").prependTo(document.body);
 			});
+			console.error(reason);
+		} else {
+			// websocket drop, reconnect handles it
 			console.error(reason);
 		}
 	});
@@ -420,18 +423,18 @@ function showLogMenu() {
 	};
 
 	win.append(
-		$('<fieldset>', {id: 'logFilters'}).append(
-			$('<legend>', {text: 'Search Filters'}),
-			$('<select>', {id: 'logNickFilter'}).append(
-				...filters.nick.map((kind) => $('<option>', {text: kind}))
+		$('<fieldset>', { id: 'logFilters' }).append(
+			$('<legend>', { text: 'Search Filters' }),
+			$('<select>', { id: 'logNickFilter' }).append(
+				...filters.nick.map((kind) => $('<option>', { text: kind }))
 			),
-			$('<select>', {id: 'logTypeFilter'}).append(
-				...filters.type.map((kind) => $('<option>', {text: kind}))
+			$('<select>', { id: 'logTypeFilter' }).append(
+				...filters.type.map((kind) => $('<option>', { text: kind }))
 			)
 		)
 	);
 	
-	win.on('change', 'select', function() {
+	win.on('change', 'select', function () {
 		filterAdminLog();
 	});
 
@@ -439,15 +442,15 @@ function showLogMenu() {
 	const table = $('<table>').append(
 		$('<thead>').append(
 			$('<tr>').append(
-				...columns.map(header => 
-					$('<th>', {text: header})
+				...columns.map(header =>
+					$('<th>', { text: header })
 				),
 			)
 		),
 		$('<tbody>')
 	);
 
-	const buffer = $('<div>', {id: 'logBuffer'}).append(
+	const buffer = $('<div>', { id: 'logBuffer' }).append(
 		table
 	);
 
@@ -812,6 +815,23 @@ function showUserActions(who) {
 		});
 	}
 
+	if (canMuteUser() && target != NAME) {
+		var isMuted = who.hasClass('muted');
+		if (!isMuted) {
+			var muteBtn = $('<li/>').text("Mute user").addClass('btn').appendTo(optWrap);
+			muteBtn.click(function () {
+				showMuteDialog(target);
+				cmds.window.close();
+			});
+		} else {
+			var unmuteBtn = $('<li/>').text("Unmute user").addClass('btn').appendTo(optWrap);
+			unmuteBtn.click(function () {
+				socket.emit("muteUser", { nick: target, mute: false });
+				cmds.window.close();
+			});
+		}
+	}
+
 	if (canShadowBan() && target != NAME) {
 		var ban = $('<li/>').text("Shadowban").addClass('btn').appendTo(optWrap);
 		ban.click(function () {
@@ -866,6 +886,41 @@ function showUserActions(who) {
 		}
 	}
 }
+function showMuteDialog(nick) {
+	var parent = $("body").dialogWindow({
+		title: "Mute " + nick,
+		uid: "mutedialog",
+		center: true
+	});
+
+	var mainOptWrap = $('<div/>').appendTo(parent).addClass('controlWindow');
+	$('<p>').appendTo(mainOptWrap).text("Select mute duration for " + nick + ":");
+	var optWrap = $("<ul/>").attr('id', 'muteOps').appendTo(mainOptWrap);
+
+	var durations = [
+		{ label: "1 minute", ms: 60000 },
+		{ label: "10 minutes", ms: 600000 },
+		{ label: "15 minutes", ms: 900000 },
+		{ label: "30 minutes", ms: 1800000 },
+		{ label: "1 hour", ms: 3600000 },
+		{ label: "2 hours", ms: 7200000 },
+		{ label: "12 hours", ms: 43200000 },
+		{ label: "24 hours", ms: 86400000 },
+		{ label: "Until I unmute", ms: 0 }
+	];
+
+	for (var i = 0; i < durations.length; i++) {
+		(function (dur) {
+			var btn = $('<li/>').text(dur.label).addClass('btn').appendTo(optWrap);
+			btn.click(function () {
+				socket.emit("muteUser", { nick: nick, mute: true, duration: dur.ms });
+				parent.window.close();
+			});
+		})(durations[i]);
+	}
+
+	parent.window.center();
+}
 function showEditNote(nick) {
 	var parent = $("body").dialogWindow({
 		title: "Edit Note",
@@ -903,7 +958,8 @@ function addUser(data, sortafter) {
 		var nick = data.nick;
 		var type = data.type;
 		var shadowbanned = data.shadowbanned;
-		var partyRoom = data.partyRoom?.duration||0 !== 0;
+		var muted = data.muted;
+		var partyRoom = data.partyRoom?.duration || 0 !== 0;
 		var ip = ((TYPE >= 1 && data.meta !== undefined) ? data.meta.ip : false);
 
 		var newusr = $('<li/>').append($('<span/>').addClass('chatlistname').text(nick)).data('nick', nick).show("blind").appendTo(chatul).attr('nick', nick);
@@ -914,6 +970,9 @@ function addUser(data, sortafter) {
 		}
 		if (shadowbanned) {
 			newusr.addClass('sbanned');
+		}
+		if (muted) {
+			newusr.addClass('muted');
 		}
 		if (partyRoom) {
 			newusr.addClass('partyRoom');
@@ -1113,13 +1172,13 @@ function addVideoControls(entry, optionList) {
 }
 function populatePlEntry(entry, elem) {
 	addColorTag(entry, elem);
-	
+
 	addTitle(entry, elem);
 	addTime(entry, elem);
-	
+
 	addRequeue(entry);
 	addDelete(entry);
-	
+
 	if (elem.volat) {
 		entry.addClass("volatile");
 	}
@@ -1280,7 +1339,7 @@ function initPlaylistControls(plwrap) {
 						queue:false,
 						videotype:type,
 						videoid:id,
-                        videotitle:videotitle,
+						videotitle:videotitle,
 						volat:false
 					};
 					socket.emit("addVideo", LAST_QUEUE_ATTEMPT);
@@ -1316,7 +1375,7 @@ function initPlaylistControls(plwrap) {
 	initMultiqueue();
 }
 
-function initMultiqueue(){
+function initMultiqueue() {
 	window.__multiQueueUnbind && window.__multiQueueUnbind();
 	$('#batch-queuing-patch').remove();
 	$('.mq-controls').remove();
@@ -1367,7 +1426,7 @@ function initMultiqueue(){
 	$multiInputDiv.append($multiInputQueueBtn);
 	$import.find('.clear').before($mButton);
 	$btnContainer.append($multiInputDiv);
-	
+
 	$("head").append(`<style id="batch-queuing-patch">${css}</style>`);
 
 	$mButton.on("click", function () {
